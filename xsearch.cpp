@@ -1,7 +1,6 @@
-// xsearch.cpp - 跨平台目录树及搜索工具 (类似 tree + 查找功能)
+// xsearch.cpp - 跨平台目录树及搜索工具 (修复符号链接循环问题)
 // 编译: g++ -std=c++17 -O2 -o xsearch xsearch.cpp   (Linux)
 //       g++ -std=c++17 -O2 -static -o xsearch.exe xsearch.cpp   (Windows MinGW)
-//       cl /EHsc /std:c++17 /utf-8 xsearch.cpp       (Windows MSVC)
 
 #include <iostream>
 #include <fstream>
@@ -21,17 +20,16 @@ namespace fs = std::filesystem;
 
 // 全局配置
 struct Config {
-    int max_depth = 0;          // -1 表示无限制
-    bool only_dirs = false;      // -d
-    bool show_all = false;       // -a
-    bool human_readable = false; // -h
-    std::string charset = "utf-8";   // 树形连接线样式：utf-8 或 ascii
-    std::string find_pattern;        // -f
-    std::string output_file;         // -o
-    std::string output_encoding = "utf-8"; // 输出文本编码：utf-8 或 gbk
+    int max_depth = -1;
+    bool only_dirs = false;
+    bool show_all = false;
+    bool human_readable = false;
+    std::string charset = "utf-8";
+    std::string find_pattern;
+    std::string output_file;
+    std::string output_encoding = "utf-8";
 };
 
-// ---------- 编码转换（Windows 下实现 UTF-8 ↔ GBK）----------
 #ifdef _WIN32
 std::string convert_encoding(const std::string& input, UINT from_cp, UINT to_cp) {
     if (input.empty()) return "";
@@ -48,12 +46,11 @@ std::string convert_encoding(const std::string& input, UINT from_cp, UINT to_cp)
 
 std::string to_output_encoding(const std::string& utf8_str, const std::string& target_enc) {
     if (target_enc == "gbk") {
-        return convert_encoding(utf8_str, CP_UTF8, CP_ACP); // CP_ACP 为当前系统 ANSI 代码页（GBK）
+        return convert_encoding(utf8_str, CP_UTF8, CP_ACP);
     }
     return utf8_str;
 }
 #else
-// Linux 下若要求 gbk 则给出警告，实际不转换（控制台一般为 UTF-8）
 std::string to_output_encoding(const std::string& utf8_str, const std::string& target_enc) {
     if (target_enc == "gbk") {
         static bool warned = false;
@@ -66,7 +63,6 @@ std::string to_output_encoding(const std::string& utf8_str, const std::string& t
 }
 #endif
 
-// ---------- 工具函数：人类可读文件大小 ----------
 std::string human_size(uintmax_t bytes) {
     const char* suffixes[] = {"B", "K", "M", "G", "T"};
     int i = 0;
@@ -80,7 +76,7 @@ std::string human_size(uintmax_t bytes) {
     return oss.str();
 }
 
-// ---------- 递归遍历目录，输出树形结构并收集匹配项 ----------
+// 递归遍历目录，跳过符号链接以避免循环
 void walk(const fs::path& dir, const std::string& prefix, int depth,
           const Config& cfg, std::vector<fs::path>& matches, std::ostream& out) {
     if (cfg.max_depth != -1 && depth > cfg.max_depth) return;
@@ -160,42 +156,36 @@ void walk(const fs::path& dir, const std::string& prefix, int depth,
     }
 }
 
-// ---------- 帮助信息 ----------
 void print_usage(const char* prog) {
-    // 提取程序名（不含路径）
     std::string prog_name = fs::path(prog).filename().string();
     if (prog_name.empty()) prog_name = prog;
-    
+
     std::cout << "Usage: " << prog_name << " [options] [directory]\n"
               << "Cross-platform tree + search tool (like 'tree' command with find feature).\n\n"
               << "Options:\n"
-              << "  -L <depth>       Max display depth (0: only root, 1: immediate children, etc.)\n"
+              << "  -L <depth>       Max display depth\n"
               << "  -d               List only directories\n"
-              << "  -a               Show all files (including hidden files/dirs starting with '.')\n"
-              << "  -h               Show human-readable file sizes (e.g., 1.2K, 3.4M)\n"
+              << "  -a               Show all files (including hidden)\n"
+              << "  -h               Show human-readable file sizes\n"
               << "  --charset <name> Tree line style: 'utf-8' (default) or 'ascii'\n"
-              << "  -f <pattern>     Find files/dirs whose name contains <pattern> (substring match)\n"
-              << "                   Outputs full absolute paths of matches.\n"
-              << "  -o <file>        Write output to <file> instead of stdout\n"
-              << "  --encoding <enc> Output text encoding: 'utf-8' (default) or 'gbk' (Windows only)\n"
-              << "  --help, -?       Show this help message\n\n"
-              << "If directory is omitted, current directory (.) is used.\n\n"
+              << "  -f <pattern>     Find files/dirs containing pattern (substring match)\n"
+              << "  -o <file>        Output to file\n"
+              << "  --encoding <enc> Output encoding: 'utf-8' (default) or 'gbk' (Windows)\n"
+              << "  --help, -?       Show this help\n\n"
               << "Examples:\n"
               << "  " << prog_name << "                    # Show tree of current directory\n"
-              << "  " << prog_name << " /path/to/dir -L 2  # Show tree up to depth 2\n"
-              << "  " << prog_name << " -d -a              # Show all directories including hidden\n"
-              << "  " << prog_name << " -f \"config\"       # Find all files/dirs with 'config' in name\n"
-              << "  " << prog_name << " -f test -o out.txt # Save search results to file\n"
-              << "  " << prog_name << " --encoding gbk     # Output in GBK (fix Windows console garbled)\n"
-              << "  " << prog_name << " --help             # Show this help\n";
+              << "  " << prog_name << " /path/to/dir -L 2\n"
+              << "  " << prog_name << " -d -a\n"
+              << "  " << prog_name << " -f \"config\"\n"
+              << "  " << prog_name << " -f test -o out.txt\n"
+              << "  " << prog_name << " --encoding gbk\n"
+              << "  " << prog_name << " --help\n";
 }
 
-// ---------- 主函数 ----------
 int main(int argc, char* argv[]) {
     Config cfg;
     std::string start_path = ".";
 
-    // 解析命令行参数
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "-L" && i+1 < argc) {
@@ -234,7 +224,6 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // Windows 控制台 UTF-8 支持
 #ifdef _WIN32
     if (cfg.output_file.empty() && cfg.output_encoding == "utf-8") {
         SetConsoleOutputCP(CP_UTF8);
@@ -243,7 +232,6 @@ int main(int argc, char* argv[]) {
     }
 #endif
 
-    // 解析起始路径
     fs::path root;
     try {
         root = fs::canonical(start_path);
@@ -256,7 +244,6 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // 输出流
     std::ofstream file_out;
     std::ostream* out_ptr = &std::cout;
     if (!cfg.output_file.empty()) {
@@ -269,16 +256,13 @@ int main(int argc, char* argv[]) {
     }
     std::ostream& out = *out_ptr;
 
-    // 输出根目录名
     std::string root_name = root.filename().string();
-    if (root_name.empty()) root_name = root.string();  // 根目录如 "C:/"
+    if (root_name.empty()) root_name = root.string();
     out << to_output_encoding(root_name, cfg.output_encoding) << std::endl;
 
-    // 遍历并收集匹配项
     std::vector<fs::path> matches;
     walk(root, "", 0, cfg, matches, out);
 
-    // 输出查找结果
     if (!cfg.find_pattern.empty()) {
         std::string header = "\n=== Search results for pattern: " + cfg.find_pattern + " ===";
         out << to_output_encoding(header, cfg.output_encoding) << std::endl;
