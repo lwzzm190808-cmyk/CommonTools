@@ -21,7 +21,7 @@ namespace fs = std::filesystem;
 
 // 全局配置
 struct Config {
-    int max_depth = -1;          // -1 表示无限制
+    int max_depth = 0;          // -1 表示无限制
     bool only_dirs = false;      // -d
     bool show_all = false;       // -a
     bool human_readable = false; // -h
@@ -85,11 +85,9 @@ void walk(const fs::path& dir, const std::string& prefix, int depth,
           const Config& cfg, std::vector<fs::path>& matches, std::ostream& out) {
     if (cfg.max_depth != -1 && depth > cfg.max_depth) return;
 
-    // 获取当前目录下的所有条目
     std::vector<fs::directory_entry> entries;
     try {
         for (const auto& entry : fs::directory_iterator(dir)) {
-            // 过滤隐藏文件（仅当未开启 -a 且文件名以 '.' 开头）
             bool is_hidden = false;
             std::string filename = entry.path().filename().string();
             if (!filename.empty() && filename[0] == '.') {
@@ -105,7 +103,6 @@ void walk(const fs::path& dir, const std::string& prefix, int depth,
         return;
     }
 
-    // 排序：目录在前，文件在后，按名称字母顺序（忽略大小写）
     std::sort(entries.begin(), entries.end(),
         [](const fs::directory_entry& a, const fs::directory_entry& b) {
             if (a.is_directory() != b.is_directory())
@@ -117,7 +114,6 @@ void walk(const fs::path& dir, const std::string& prefix, int depth,
             return aname < bname;
         });
 
-    // 遍历并输出
     for (size_t i = 0; i < entries.size(); ++i) {
         bool is_last = (i == entries.size() - 1);
         std::string connector;
@@ -131,7 +127,6 @@ void walk(const fs::path& dir, const std::string& prefix, int depth,
         std::string name = entry.path().filename().string();
         if (entry.is_directory()) name += "/";
 
-        // 文件大小（仅当开启 -h 且为普通文件）
         std::string size_str;
         if (cfg.human_readable && entry.is_regular_file()) {
             try {
@@ -152,8 +147,8 @@ void walk(const fs::path& dir, const std::string& prefix, int depth,
             }
         }
 
-        // 递归子目录
-        if (entry.is_directory()) {
+        // 关键修改：仅递归真正的目录，跳过符号链接，避免循环
+        if (entry.is_directory() && !entry.is_symlink()) {
             std::string new_prefix;
             if (cfg.charset == "ascii") {
                 new_prefix = prefix + (is_last ? "    " : "|   ");
